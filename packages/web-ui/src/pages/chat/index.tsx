@@ -8,7 +8,7 @@ import { useChatManager } from '../../hooks/use_chat_manager.hook';
 import './style.css';
 import { useAppLayout } from '../../hooks/use_app_layout.hook';
 
-type Props = RoutePropsForPath<'/chat/:id'>;
+type Props = RoutePropsForPath<'/:id'>;
 
 const ChatPage = (props: Props) => {
 	const chatManager = useChatManager();
