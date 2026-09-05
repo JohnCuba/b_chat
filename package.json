@@ -1,10 +1,19 @@
 {
   "name": "b_chat_monorepo",
   "private": true,
-  "workspaces": [
-    "apps/*",
-    "packages/**"
-  ],
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/**"
+    ],
+    "catalog": {
+      "typescript": "6.0.2",
+      "vite": "^8.1.4"
+    }
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  },
   "scripts": {
     "dev": "bun run --filter '@b_chat/backend' dev & bun run --filter '@b_chat/web-ui' dev",
     "build": "bun run --filter '@b_chat/*' build",
