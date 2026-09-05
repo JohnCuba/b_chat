@@ -4,16 +4,18 @@ import cn from 'classnames';
 import { useChat } from '../../hooks/use_chat.hook';
 import { ChatStatus } from '../../components/chat_status';
 import { useChatManager } from '../../hooks/use_chat_manager.hook';
-import { useAppContext } from '../../hooks/use_app_context.hook';
 
 import './style.css';
+import { useAppLayout } from '../../hooks/use_app_layout.hook';
 
 type Props = RoutePropsForPath<'/chat/:id'>;
 
 const ChatPage = (props: Props) => {
-	const appContext = useAppContext();
 	const chatManager = useChatManager();
 	const chat = useChat();
+	useAppLayout({
+	  navRight: <ChatStatus />,
+	});
 
 	const messageInputRef = useRef<HTMLInputElement>(null);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -33,19 +35,17 @@ const ChatPage = (props: Props) => {
 
 	const handleKeyDown = (e: KeyboardEvent) => {
 		if (e.key === 'Enter') handleSendMessage();
-	};
+  };
 
 	useEffect(() => {
 		let active = true;
 
-		appContext.navRight.value = <ChatStatus />;
 		chatManager.get(props.id).then((chatInfo) => {
 			if (active) chat.connect(chatInfo);
 		});
 
 		return () => {
 			active = false;
-			appContext.navRight.value = null;
 			chat.disconnect();
 		};
 	}, []);

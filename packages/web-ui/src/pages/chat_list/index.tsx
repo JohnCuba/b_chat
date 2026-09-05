@@ -2,15 +2,17 @@ import type { ComponentProps } from 'preact';
 import { useLocation } from 'preact-iso';
 import { useEffect, useRef } from 'preact/hooks';
 import { useChatManager } from '../../hooks/use_chat_manager.hook';
+import { useAppLayout } from '../../hooks/use_app_layout.hook';
 import { Modal } from '../../components/modal';
+import { NewChatForm } from '../../components/new_chat_form';
 
 import './style.css';
-import { NewChatForm } from '../../components/new_chat_form';
 
 export const ChatListPage = () => {
 	const location = useLocation();
   const newChatRef = useRef<HTMLDialogElement>()
 	const chatManager = useChatManager();
+	useAppLayout({});
 
 	const handleClickRemove = (id: string) => () => {
 		chatManager.remove(id)
@@ -36,9 +38,9 @@ export const ChatListPage = () => {
   useEffect(() => {
     if (location.query.new) {
       newChatRef.current?.showModal()
-
     }
-		chatManager.fetch()
+
+    chatManager.fetch()
 	}, []);
 
 	return (
