@@ -19,6 +19,10 @@ const ChatRouter = () => {
         component={lazy(() => import('../pages/chat_list'))}
       />
       <Route
+        path="/join"
+        component={lazy(() => import('../pages/chat_join'))}
+      />
+      <Route
         path="/:id"
         component={lazy(() => import('../pages/chat'))}
       />

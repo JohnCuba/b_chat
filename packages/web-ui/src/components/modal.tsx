@@ -1,13 +1,14 @@
 import type { ComponentChildren, Ref } from 'preact';
 
 type Props = {
-  modalRef: Ref<HTMLDialogElement | undefined>
+  modalRef: Ref<HTMLDialogElement>
 	children?: ComponentChildren;
+	onClose?: () => void;
 }
 
 export const Modal = (props: Props) => {
   return (
-    <dialog ref={props.modalRef} class="modal">
+    <dialog ref={props.modalRef} class="modal" onClose={props.onClose}>
       <div class="modal-box">
 				{props.children}
       </div>

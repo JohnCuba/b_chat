@@ -37,7 +37,7 @@ export class ChatsRepo {
 		return await (await database).Chat.list();
 	};
 
-	static get = async (id: string): Promise<Chat> => {
+	static get = async (id: string): Promise<Chat | undefined> => {
 		return await (await database).Chat.read(id);
 	};
 

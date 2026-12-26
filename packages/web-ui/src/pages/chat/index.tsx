@@ -1,4 +1,5 @@
-import { useRef, useEffect } from 'preact/hooks';
+import { useRef, useEffect, useState } from 'preact/hooks';
+import { lazy, Suspense } from 'preact/compat';
 import type { RoutePropsForPath } from 'preact-iso';
 import cn from 'classnames';
 import { useChat } from '../../domain/models/use_chat.model';
@@ -11,6 +12,8 @@ import { useChatConnection } from '../../domain/use_cases/use_chat_connection.us
 
 type Props = RoutePropsForPath<'/:id'>;
 
+const ShareChatModal = lazy(() => import('./share_chat_modal'));
+
 const ChatPage = (props: Props) => {
 	const chatManager = useChatManager();
 	const chat = useChat();
@@ -19,6 +22,14 @@ const ChatPage = (props: Props) => {
 	  chat,
 		chatManager,
 	});
+
+	const [shareChatId, setShareChatId] = useState<string>();
+	const currentChat = chat.meta.value;
+	const sharing = currentChat?.id === props.id && shareChatId === props.id;
+
+	useEffect(() => {
+		setShareChatId(undefined);
+	}, [props.id]);
 
 	const messageInputRef = useRef<HTMLInputElement>(null);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -46,13 +57,32 @@ const ChatPage = (props: Props) => {
 
 	return (
 		<AppLayout>
-  		<div class="navbar bg-base-100 shadow-sm px-4">
-        <span class="text-md font-bold">
-          {chat.meta?.value?.name}
-        </span>
-        <div class="flex-1" />
-        <ChatStatus connected={chat.connected} connectionsCount={chat.connectionsCount} />
-  		</div>
+			<nav class="navbar gap-3 bg-base-100 px-4 shadow-sm">
+				<span class="flex-1 truncate text-left text-md font-bold">
+					{chat.meta.value?.name}
+				</span>
+				<ChatStatus connected={chat.connected} connectionsCount={chat.connectionsCount} />
+				<button
+					type="button"
+					class="btn btn-square btn-ghost"
+					aria-label="Поделиться чатом"
+					disabled={currentChat?.id !== props.id}
+					onClick={() => setShareChatId(props.id)}
+				>
+					<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+						fill="none" stroke="currentColor" stroke-width="2" class="size-5">
+						<circle cx="18" cy="5" r="3" />
+						<circle cx="6" cy="12" r="3" />
+						<circle cx="18" cy="19" r="3" />
+						<path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4" />
+					</svg>
+				</button>
+			</nav>
+			{sharing && currentChat && (
+				<Suspense fallback={<p role="status" class="sr-only">Загружаем QR-код…</p>}>
+					<ShareChatModal seed={currentChat.seed} onClose={() => setShareChatId(undefined)} />
+				</Suspense>
+			)}
 			<div class="flex flex-col flex-1 overflow-y-auto p-4 gap-1">
 				<div class="flex flex-1 flex-col justify-end">
 					{chat.messages.value.map((msg) => (

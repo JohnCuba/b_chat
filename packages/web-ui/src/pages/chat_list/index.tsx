@@ -11,7 +11,7 @@ import { AppTitle } from '../../components/app_title';
 
 export const ChatListPage = () => {
 	const location = useLocation();
-  const newChatRef = useRef<HTMLDialogElement>()
+  const newChatRef = useRef<HTMLDialogElement>(null)
 	const chatManager = useChatManager();
 
 	const handleClickRemove = (id: string) => () => {
