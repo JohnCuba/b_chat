@@ -92,8 +92,7 @@ export const solveChallenge = async (authKey: string, nonce: string): Promise<st
  * сообщения дают разный шифротекст.
  * @returns hex-строка формата: IV (12 байт) + ciphertext
  */
-export const encrypt = async (seed: string, plaintext: string): Promise<string> => {
-  const key = await deriveEncryptionKey(seed);
+const encryptWithKey = async (key: CryptoKey, plaintext: string): Promise<string> => {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
     { name: ENCRYPTION_MODE, iv },
@@ -110,8 +109,7 @@ export const encrypt = async (seed: string, plaintext: string): Promise<string> 
  * Дешифрует сообщение: извлекает IV из первых 12 байт payload,
  * остаток — шифротекст. Возвращает исходный текст.
  */
-export const decrypt = async (seed: string, payload: string): Promise<string> => {
-  const key = await deriveEncryptionKey(seed);
+const decryptWithKey = async (key: CryptoKey, payload: string): Promise<string> => {
   const raw = new Uint8Array(hexToBuf(payload));
   const iv = raw.slice(0, 12);
   const ciphertext = raw.slice(12);
@@ -121,4 +119,20 @@ export const decrypt = async (seed: string, payload: string): Promise<string> =>
     ciphertext
   );
   return decoder.decode(plaintext);
+};
+
+export const encrypt = async (seed: string, plaintext: string): Promise<string> =>
+  encryptWithKey(await deriveEncryptionKey(seed), plaintext);
+
+export const decrypt = async (seed: string, payload: string): Promise<string> =>
+  decryptWithKey(await deriveEncryptionKey(seed), payload);
+
+export const createMessageCipher = (seed: string) => {
+  let key: Promise<CryptoKey> | undefined;
+  const getKey = () => (key ??= deriveEncryptionKey(seed));
+
+  return {
+    encrypt: async (plaintext: string) => encryptWithKey(await getKey(), plaintext),
+    decrypt: async (payload: string) => decryptWithKey(await getKey(), payload),
+  };
 };

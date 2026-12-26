@@ -1,6 +1,6 @@
 import { createModel, signal, useModel } from '@preact/signals';
-import { ChatsRepo } from '../data/repos/chats.repo';
-import type { Chat } from '../data/models/chat.model';
+import { ChatsRepo } from '../../data/repos/chats.repo';
+import type { Chat } from '../../data/models/chat.model';
 
 const list = signal<Chat[]>();
 
@@ -28,8 +28,6 @@ const ChatManagerModel = createModel(() => {
 			throw new Error('TODO');
 		}
 
-		await fetch()
-
 		return {
 			name,
 			chatId: result.chatId,
@@ -44,6 +42,7 @@ const ChatManagerModel = createModel(() => {
 		seed: string,
 	}) => {
 		await ChatsRepo.save(data);
+		await fetch();
 	};
 
 	const remove = async (id: string) => {

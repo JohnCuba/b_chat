@@ -1,6 +1,6 @@
 import { useForm, type SubmitHandler } from 'react-hook-form';
 import cn from 'classnames';
-import { useChatManager } from '../hooks/use_chat_manager.hook';
+import { useChatManager } from '../domain/models/use_chat_manager.model';
 
 type Inputs = {
 	name: string;

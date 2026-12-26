@@ -1,20 +1,23 @@
 import { useRef, useEffect } from 'preact/hooks';
 import type { RoutePropsForPath } from 'preact-iso';
 import cn from 'classnames';
-import { useChat } from '../../hooks/use_chat.hook';
+import { useChat } from '../../domain/models/use_chat.model';
 import { ChatStatus } from '../../components/chat_status';
-import { useChatManager } from '../../hooks/use_chat_manager.hook';
+import { useChatManager } from '../../domain/models/use_chat_manager.model';
 
 import './style.css';
-import { useAppLayout } from '../../hooks/use_app_layout.hook';
+import { AppLayout } from '../../components/app_layout';
+import { useChatConnection } from '../../domain/use_cases/use_chat_connection.use_case';
 
 type Props = RoutePropsForPath<'/:id'>;
 
 const ChatPage = (props: Props) => {
 	const chatManager = useChatManager();
 	const chat = useChat();
-	useAppLayout({
-	  navRight: <ChatStatus />,
+	useChatConnection({
+	  chatId: props.id,
+	  chat,
+		chatManager,
 	});
 
 	const messageInputRef = useRef<HTMLInputElement>(null);
@@ -38,24 +41,18 @@ const ChatPage = (props: Props) => {
   };
 
 	useEffect(() => {
-		let active = true;
-
-		chatManager.get(props.id).then((chatInfo) => {
-			if (active) chat.connect(chatInfo);
-		});
-
-		return () => {
-			active = false;
-			chat.disconnect();
-		};
-	}, []);
-
-	useEffect(() => {
 		scrollToBottom();
 	}, [chat.messages.value]);
 
 	return (
-		<>
+		<AppLayout>
+  		<div class="navbar bg-base-100 shadow-sm px-4">
+        <span class="text-md font-bold">
+          {chat.meta?.value?.name}
+        </span>
+        <div class="flex-1" />
+        <ChatStatus connected={chat.connected} connectionsCount={chat.connectionsCount} />
+  		</div>
 			<div class="flex flex-col flex-1 overflow-y-auto p-4 gap-1">
 				<div class="flex flex-1 flex-col justify-end">
 					{chat.messages.value.map((msg) => (
@@ -100,7 +97,7 @@ const ChatPage = (props: Props) => {
 					</svg>
 				</button>
 			</div>
-		</>
+		</AppLayout>
 	);
 };
 

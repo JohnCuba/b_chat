@@ -1,7 +1,7 @@
 import type { ComponentChildren, Ref } from 'preact';
 
 type Props = {
-  modalRef: Ref<HTMLDialogElement>
+  modalRef: Ref<HTMLDialogElement | undefined>
 	children?: ComponentChildren;
 }
 
