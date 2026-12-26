@@ -1,0 +1,26 @@
+services:
+  coturn:
+    image: docker.io/coturn/coturn:4.19.2-r0
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --realm=b-chat.localhost
+      - --static-auth-secret=${TURN_SHARED_SECRET:?Set TURN_SHARED_SECRET for local coturn}
+      - --listening-ip=172.30.247.2
+      - --relay-ip=172.30.247.2
+      - --allowed-peer-ip=172.30.247.2
+      - --no-tls
+    volumes:
+      - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    ports:
+      - "127.0.0.1:3478:3478/udp"
+      - "127.0.0.1:3478:3478/tcp"
+    networks:
+      turn:
+        ipv4_address: 172.30.247.2
+
+networks:
+  turn:
+    ipam:
+      config:
+        - subnet: 172.30.247.0/28

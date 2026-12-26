@@ -1,5 +1,5 @@
 import { signal, createModel, useModel } from '@preact/signals';
-import type { ServerMessage, ErrorMessage, Peer, RtcPayload, RtcSignalError } from '@b_chat/protocol';
+import type { ServerMessage, ErrorMessage, Peer, RtcConfig, RtcPayload, RtcSignalError } from '@b_chat/protocol';
 import { createMessageCipher, deriveAuthKey, solveChallenge } from '@b_chat/crypto';
 import type { Treaty } from '@elysiajs/eden';
 import { createRtcSignaling } from '../../data/services/webrtc/signaling';
@@ -16,11 +16,21 @@ export type Message = {
 
 type OnlinePeer = Peer & { name?: string };
 
+type PendingRtcConfig = {
+	requestId: string;
+	promise: Promise<RTCConfiguration>;
+	resolve(config: RTCConfiguration): void;
+	reject(error: Error): void;
+	timer: ReturnType<typeof setTimeout>;
+};
+
 type Connection = {
 	socket: ReturnType<typeof backend.api.chat.subscribe>;
 	chat: Chat;
 	cipher: ReturnType<typeof createMessageCipher>;
 	rtc: ReturnType<typeof createRtcSignaling>;
+	rtcConfig?: { configuration: RTCConfiguration; expiresAt: number };
+	pendingRtcConfig?: PendingRtcConfig;
 };
 
 const ChatModel = createModel(() => {
@@ -61,6 +71,54 @@ const ChatModel = createModel(() => {
 		selfPeerId.value = undefined;
 		peers.value = [];
 		rtcError.value = undefined;
+	};
+
+	const finishRtcConfig = (current: Connection, result: RtcConfig | Error) => {
+		const pending = current.pendingRtcConfig;
+		if (!pending) return;
+		current.pendingRtcConfig = undefined;
+		clearTimeout(pending.timer);
+
+		if (result instanceof Error) {
+			pending.reject(result);
+			return;
+		}
+
+		const configuration: RTCConfiguration = {
+			iceServers: result.iceServers,
+			iceTransportPolicy: result.iceTransportPolicy,
+		};
+		current.rtcConfig = { configuration, expiresAt: Date.now() + result.cacheForMs };
+		pending.resolve(configuration);
+	};
+
+	const getRtcConfiguration = async (): Promise<RTCConfiguration> => {
+		const current = connection;
+		if (!current || !selfPeerId.peek() || current.socket.ws.readyState !== WebSocket.OPEN) {
+			throw new Error('Соединение с чатом потеряно');
+		}
+		if (current.rtcConfig && current.rtcConfig.expiresAt > Date.now()) {
+			return current.rtcConfig.configuration;
+		}
+		if (current.pendingRtcConfig) return current.pendingRtcConfig.promise;
+
+		const requestId = crypto.randomUUID();
+		let resolve!: PendingRtcConfig['resolve'];
+		let reject!: PendingRtcConfig['reject'];
+		const promise = new Promise<RTCConfiguration>((onSuccess, onFailure) => {
+			resolve = onSuccess;
+			reject = onFailure;
+		});
+		const timer = setTimeout(() => {
+			finishRtcConfig(current, new Error('Сервер не ответил на запрос настроек звонка'));
+		}, 3_000);
+		current.pendingRtcConfig = { requestId, promise, resolve, reject, timer };
+		try {
+			current.socket.send({ type: 'rtc_config_request', requestId });
+		} catch {
+			finishRtcConfig(current, new Error('Не удалось запросить настройки звонка'));
+		}
+		return promise;
 	};
 
 	const handleMessage = async (current: Connection, event: Treaty.OnMessage<ServerMessage>) => {
@@ -108,6 +166,13 @@ const ChatModel = createModel(() => {
 				void readProfile(current, updated);
 				break;
 			}
+			case 'rtc_config':
+			case 'rtc_config_error':
+				if (current.pendingRtcConfig?.requestId === data.requestId) {
+					finishRtcConfig(current, data.type === 'rtc_config' ? data :
+						new Error('Слишком много запросов настроек звонка'));
+				}
+				break;
 			case 'rtc_signal':
 				await current.rtc.receive(
 					data,
@@ -142,6 +207,7 @@ const ChatModel = createModel(() => {
 		connection = undefined;
 
 		if (current) {
+			finishRtcConfig(current, new Error('Соединение с чатом закрыто'));
 			const { socket } = current;
 			if (socket.ws.readyState === WebSocket.CONNECTING) {
 				socket.ws.addEventListener('open', () => socket.close(), { once: true });
@@ -160,7 +226,7 @@ const ChatModel = createModel(() => {
 		if (meta.peek()) disconnect();
 
 		const socket = backend.api.chat.subscribe({ query: { id: chat.id } });
-		const current = {
+		const current: Connection = {
 			socket, chat,
 			cipher: createMessageCipher(chat.seed),
 			rtc: createRtcSignaling(chat.seed, chat.id),
@@ -177,6 +243,7 @@ const ChatModel = createModel(() => {
 		socket.on('close', () => {
 			if (connection !== current) return;
 			connection = undefined;
+			finishRtcConfig(current, new Error('Соединение с чатом закрыто'));
 			clearPresence();
 		});
 	};
@@ -222,6 +289,7 @@ const ChatModel = createModel(() => {
 		peers,
 		error,
 		rtcError,
+		getRtcConfiguration,
 		sendRtcSignal,
 		subscribeRtcSignals,
 		connect,

@@ -37,8 +37,8 @@ export const NewChatForm = (props: Props) => {
     <form class="flex flex-1 justify-center flex-col min-w-xs" onSubmit={handleSubmit(props.onSubmit)}>
       <div class="fieldset">
         <legend class="fieldset-legend">Имя</legend>
-        <input type="text" placeholder="Кто-то" class="input w-full" {...register('name')} />
-        <p class="label">Можешь оставить это поле пустым</p>
+        <input type="text" placeholder="Ваше имя" class="input w-full" {...register('name')} />
+        <p class="label">Если оставить поле пустым, имя сгенерируется автоматически</p>
       </div>
       <div class="flex flex-col gap-2">
         <div class="fieldset">

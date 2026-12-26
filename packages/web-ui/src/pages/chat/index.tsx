@@ -3,6 +3,8 @@ import { lazy, Suspense } from 'preact/compat';
 import type { RoutePropsForPath } from 'preact-iso';
 import cn from 'classnames';
 import { useChat } from '../../domain/models/use_chat.model';
+import { useCall } from '../../hooks/use_call.hook';
+import { CallControls } from '../../components/call/call_controls';
 import { ChatStatus } from '../../components/chat_status';
 import { useChatManager } from '../../domain/models/use_chat_manager.model';
 
@@ -17,6 +19,7 @@ const ShareChatModal = lazy(() => import('./share_chat_modal'));
 const ChatPage = (props: Props) => {
 	const chatManager = useChatManager();
 	const chat = useChat();
+	const call = useCall(chat, props.id);
 	useChatConnection({
 	  chatId: props.id,
 	  chat,
@@ -25,6 +28,9 @@ const ChatPage = (props: Props) => {
 
 	const [shareChatId, setShareChatId] = useState<string>();
 	const currentChat = chat.meta.value;
+	const targetId = call.peerId.value;
+	const target = chat.peers.value.find((peer) => peer.peerId === targetId);
+	const callName = target?.name ?? targetId?.slice(0, 8) ?? '';
 	const sharing = currentChat?.id === props.id && shareChatId === props.id;
 
 	useEffect(() => {
@@ -61,7 +67,14 @@ const ChatPage = (props: Props) => {
 				<span class="flex-1 truncate text-left text-md font-bold">
 					{chat.meta.value?.name}
 				</span>
-				<ChatStatus connected={chat.connected} connectionsCount={chat.connectionsCount} />
+				<ChatStatus
+					key={props.id}
+					connected={chat.connected}
+					connectionsCount={chat.connectionsCount}
+					peers={chat.peers}
+					canCall={currentChat?.id === props.id && call.status.value === 'idle'}
+					onCall={(peerId) => void call.invite(peerId)}
+				/>
 				<button
 					type="button"
 					class="btn btn-square btn-ghost"
@@ -78,15 +91,7 @@ const ChatPage = (props: Props) => {
 					</svg>
 				</button>
 			</nav>
-			{currentChat?.id === props.id && chat.peers.value.length > 0 && (
-				<ul aria-label="Участники онлайн" class="flex flex-wrap gap-2 px-4 py-2">
-					{chat.peers.value.map((peer) => (
-						<li key={peer.peerId} class="min-w-0 max-w-full truncate rounded bg-base-200 px-2 py-1 text-sm">
-							{peer.name ?? peer.peerId.slice(0, 8)}
-						</li>
-					))}
-				</ul>
-			)}
+			{currentChat?.id === props.id && <CallControls call={call} name={callName} />}
 			{sharing && currentChat && (
 				<Suspense fallback={<p role="status" class="sr-only">Загружаем QR-код…</p>}>
 					<ShareChatModal seed={currentChat.seed} onClose={() => setShareChatId(undefined)} />

@@ -3,6 +3,12 @@ import { ChatsRepo } from '../../data/repos/chats.repo';
 import type { Chat } from '../../data/models/chat.model';
 
 const list = signal<Chat[]>();
+const guestNames = ['Барсук', 'Енот', 'Заяц', 'Кот', 'Лис', 'Медведь', 'Панда', 'Сова'];
+
+const generateGuestName = () => {
+	const [animal, suffix] = crypto.getRandomValues(new Uint32Array(2));
+	return `${guestNames[animal % guestNames.length]}-${(suffix % 10_000).toString().padStart(4, '0')}`;
+};
 
 const ChatManagerModel = createModel(() => {
 	const generateSeed = async () => {
@@ -37,11 +43,11 @@ const ChatManagerModel = createModel(() => {
 
 	const save = async (data: {
 		id: string,
-		name: string,
+		name?: string,
 		title?: string,
 		seed: string,
 	}) => {
-		await ChatsRepo.save(data);
+		await ChatsRepo.save({ ...data, name: data.name?.trim() || generateGuestName() });
 		await fetch();
 	};
 

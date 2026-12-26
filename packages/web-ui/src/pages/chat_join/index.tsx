@@ -23,7 +23,7 @@ const ChatJoinPage = () => {
 
 			if (!existingChat) {
 				try {
-					await chatManager.save({ id, name: 'Кто-то', seed });
+					await chatManager.save({ id, seed });
 				} catch (error) {
 					if (!(error instanceof DOMException) || error.name !== 'ConstraintError') throw error;
 				}

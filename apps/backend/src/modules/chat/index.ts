@@ -14,11 +14,34 @@ import {
 } from '@b_chat/protocol';
 import { logger } from '../../lib/logger';
 import { MemoryChatRepository } from './repository';
+import { createRtcConfigProvider } from './turn-credentials';
 
 const encode = (msg: ServerMessage) => JSON.stringify(msg);
 
 export const chatModule = () => {
   const chats = new MemoryChatRepository();
+  const rtcConfig = createRtcConfigProvider({
+    RTC_STUN_URLS: process.env.RTC_STUN_URLS,
+    RTC_TURN_URLS: process.env.RTC_TURN_URLS,
+    RTC_ICE_TRANSPORT_POLICY: process.env.RTC_ICE_TRANSPORT_POLICY,
+    TURN_SHARED_SECRET: process.env.TURN_SHARED_SECRET,
+  });
+  const recentConfigRequests = new Map<string, number>();
+  let configWindowStartedAt = 0;
+  let configRequestsInWindow = 0;
+
+  const allowRtcConfig = (peerId: string) => {
+    const now = Date.now();
+    if (now - (recentConfigRequests.get(peerId) ?? 0) < 1_000) return false;
+    if (now - configWindowStartedAt >= 60_000) {
+      configWindowStartedAt = now;
+      configRequestsInWindow = 0;
+    }
+    if (configRequestsInWindow >= 600) return false;
+    recentConfigRequests.set(peerId, now);
+    configRequestsInWindow += 1;
+    return true;
+  };
   const challengeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const signalRates = new Map<string, { startedAt: number; count: number }>();
 
@@ -142,6 +165,14 @@ export const chatModule = () => {
 
         if (!chats.getConnection(chatId, ws.id)) return;
 
+        if (body.type === 'rtc_config_request') {
+          const { requestId } = body;
+          ws.send(encode(allowRtcConfig(ws.id)
+            ? rtcConfig(ws.id, requestId)
+            : { type: 'rtc_config_error', requestId, reason: 'rate_limited' }));
+          return;
+        }
+
         if (body.type === 'rtc_signal') {
           const { to, callId, messageId, iv, ciphertext } = body;
           if (!allowSignal(ws.id)) {
@@ -186,6 +217,7 @@ export const chatModule = () => {
         }
         clearChallenge(chatId, ws.id);
         signalRates.delete(ws.id);
+        recentConfigRequests.delete(ws.id);
 
         if (ws.data.chats.isEmpty(chatId)) {
           ws.data.chats.delete(chatId);
@@ -199,6 +231,10 @@ export const chatModule = () => {
         t.Object({
           type: t.Literal('challenge_response'),
           proof: t.String({ minLength: 64, maxLength: 64, pattern: '^[0-9a-f]{64}$' })
+        }),
+        t.Object({
+          type: t.Literal('rtc_config_request'),
+          requestId: t.String({ pattern: RTC_ID_PATTERN, minLength: 36, maxLength: 36 }),
         }),
         t.Object({
           type: t.Literal('rtc_signal'),

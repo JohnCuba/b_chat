@@ -1,6 +1,9 @@
 import type { RtcIncomingSignal, RtcSignalError } from './rtc';
 
+import type { RtcConfig, RtcConfigError } from './rtc-config';
+
 export * from './rtc';
+export * from './rtc-config';
 
 // Server -> Client messages
 
@@ -50,4 +53,6 @@ export type ServerMessage =
   | ConnectionsMessage
   | PresenceMessage
   | RtcIncomingSignal
-  | RtcSignalError;
+  | RtcSignalError
+  | RtcConfig
+  | RtcConfigError;
