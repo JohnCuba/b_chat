@@ -17,6 +17,16 @@ const encode = (msg: ServerMessage) => JSON.stringify(msg);
 export const chatModule = () => {
   const chats = new MemoryChatRepository();
 
+  const broadcast = (chatId: string, message: ServerMessage, except?: string) => {
+    const connections = chats.getConnections(chatId);
+    if (!connections) return;
+
+    const encoded = encode(message);
+    for (const [peerId, conn] of connections) {
+      if (peerId !== except) conn.send(encoded);
+    }
+  };
+
   return new Elysia({ prefix: '/api' })
     .decorate('chats', chats)
     .post('/chat', ({ body, set, chats }) => {
@@ -80,36 +90,37 @@ export const chatModule = () => {
 
           ws.data.chats.deletePendingChallenge(chatId, ws.id);
           ws.data.chats.addConnection(chatId, ws.id, ws);
-          ws.send(encode({ type: 'authenticated' } satisfies AuthenticatedMessage));
-          const connections = ws.data.chats.getConnections(chatId);
-          if (!connections) return;
-
-          for (const [, conn] of connections) {
-            conn.send(encode({ type: 'connections', count: connections.size } satisfies ConnectionsMessage));
-          }
-
+          ws.send(encode({ type: 'authenticated', peerId: ws.id } satisfies AuthenticatedMessage));
+          const peers = chats.getPeers(chatId);
+          ws.send(encode({ type: 'peers_snapshot', peers: peers.filter((peer) => peer.peerId !== ws.id) }));
+          broadcast(chatId, { type: 'peer_joined', peer: { peerId: ws.id } }, ws.id);
+          broadcast(chatId, { type: 'connections', count: peers.length });
           return;
         }
 
+        if (!chats.getConnection(chatId, ws.id)) return;
+
+        if (body.type === 'peer_profile') {
+          chats.setProfile(chatId, ws.id, body.profile);
+          broadcast(chatId, { type: 'peer_profile', peerId: ws.id, profile: body.profile }, ws.id);
+        }
+
         if (body.type === 'message') {
-          const outgoing = encode({
+          broadcast(chatId, {
             type: 'message',
             name: body.name,
             text: body.text,
             ts: Date.now(),
-          } satisfies IncomingChatMessage);
-          const connections = ws.data.chats.getConnections(chatId);
-          if (connections) {
-            for (const [id, conn] of connections) {
-              if (id !== ws.id) conn.send(outgoing);
-            }
-          }
+          } satisfies IncomingChatMessage, ws.id);
         }
       },
 
       close(ws) {
         const chatId = ws.data.query.id;
-        ws.data.chats.removeConnection(chatId, ws.id);
+        if (chats.removeConnection(chatId, ws.id)) {
+          broadcast(chatId, { type: 'peer_left', peerId: ws.id });
+          broadcast(chatId, { type: 'connections', count: chats.getConnections(chatId)?.size ?? 0 });
+        }
         ws.data.chats.deletePendingChallenge(chatId, ws.id);
 
         if (ws.data.chats.isEmpty(chatId)) {
@@ -124,6 +135,10 @@ export const chatModule = () => {
         t.Object({
           type: t.Literal('challenge_response'),
           proof: t.String()
+        }),
+        t.Object({
+          type: t.Literal('peer_profile'),
+          profile: t.String({ minLength: 1, maxLength: 4096 }),
         }),
         t.Object({
           type: t.Literal('message'),

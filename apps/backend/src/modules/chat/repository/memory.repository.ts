@@ -10,6 +10,7 @@ export class MemoryChatRepository implements ChatRepository {
     this.chats.set(chatId, {
       authKey,
       connections: new Map(),
+      profiles: new Map(),
       pendingChallenges: new Map(),
     });
     return true;
@@ -33,8 +34,27 @@ export class MemoryChatRepository implements ChatRepository {
     this.chats.get(chatId)?.connections.set(connId, ws);
   }
 
-  removeConnection(chatId: string, connId: string): void {
-    this.chats.get(chatId)?.connections.delete(connId);
+  removeConnection(chatId: string, connId: string): boolean {
+    const entry = this.chats.get(chatId);
+    entry?.profiles.delete(connId);
+    return entry?.connections.delete(connId) ?? false;
+  }
+
+  getConnection(chatId: string, connId: string): ServerWebSocket<unknown> | undefined {
+    return this.chats.get(chatId)?.connections.get(connId);
+  }
+
+  getPeers(chatId: string) {
+    const entry = this.chats.get(chatId);
+    if (!entry) return [];
+    return Array.from(entry.connections.keys(), (peerId) => ({
+      peerId,
+      profile: entry.profiles.get(peerId),
+    }));
+  }
+
+  setProfile(chatId: string, connId: string, profile: string): void {
+    this.chats.get(chatId)?.profiles.set(connId, profile);
   }
 
   getConnections(chatId: string): Map<string, ServerWebSocket<unknown>> | undefined {

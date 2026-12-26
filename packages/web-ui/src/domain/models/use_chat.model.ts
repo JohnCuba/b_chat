@@ -1,5 +1,5 @@
 import { signal, createModel, useModel } from '@preact/signals';
-import type { ServerMessage, ErrorMessage } from '@b_chat/protocol';
+import type { ServerMessage, ErrorMessage, Peer } from '@b_chat/protocol';
 import { createMessageCipher, deriveAuthKey, solveChallenge } from '@b_chat/crypto';
 import type { Treaty } from '@elysiajs/eden';
 import { backend } from '../../data/services/backend.service';
@@ -12,6 +12,8 @@ export type Message = {
 	own: boolean;
 };
 
+type OnlinePeer = Peer & { name?: string };
+
 type Connection = {
 	socket: ReturnType<typeof backend.api.chat.subscribe>;
 	chat: Chat;
@@ -23,12 +25,35 @@ const ChatModel = createModel(() => {
 	const messages = signal<Message[]>([]);
 	const connected = signal(false);
 	const connectionsCount = signal(0);
+	const selfPeerId = signal<string>();
+	const peers = signal<OnlinePeer[]>([]);
 	const error = signal<Treaty.OnMessage<ErrorMessage>>();
 
 	let connection: Connection | undefined;
 
 	const appendMessage = (message: Message) => {
 		messages.value = [...messages.peek(), message];
+	};
+
+	const readProfile = async (current: Connection, peer: OnlinePeer) => {
+		if (!peer.profile) return;
+
+		try {
+			const profile = JSON.parse(await current.cipher.decrypt(peer.profile));
+			if (connection !== current || profile?.peerId !== peer.peerId ||
+				typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 128) return;
+
+			peers.value = peers.peek().map((entry) => entry === peer ? { ...peer, name: profile.name } : entry);
+		} catch {
+			// Keep the short peer ID if the profile cannot be decoded.
+		}
+	};
+
+	const clearPresence = () => {
+		connected.value = false;
+		connectionsCount.value = 0;
+		selfPeerId.value = undefined;
+		peers.value = [];
 	};
 
 	const handleMessage = async (current: Connection, event: Treaty.OnMessage<ServerMessage>) => {
@@ -44,9 +69,38 @@ const ChatModel = createModel(() => {
 				}
 				break;
 			}
-			case 'authenticated':
+			case 'authenticated': {
+				selfPeerId.value = data.peerId;
 				connected.value = true;
+				const profile = await cipher.encrypt(JSON.stringify({
+					peerId: data.peerId,
+					name: chat.name.trim().slice(0, 128),
+				}));
+				if (connection === current && socket.ws.readyState === WebSocket.OPEN) {
+					socket.send({ type: 'peer_profile', profile });
+				}
 				break;
+			}
+			case 'peers_snapshot':
+				peers.value = data.peers;
+				for (const peer of data.peers) void readProfile(current, peer);
+				break;
+			case 'peer_joined':
+				peers.value = [...peers.peek(), data.peer];
+				void readProfile(current, data.peer);
+				break;
+			case 'peer_left':
+				peers.value = peers.peek().filter((peer) => peer.peerId !== data.peerId);
+				break;
+			case 'peer_profile': {
+				const peer = peers.peek().find((entry) => entry.peerId === data.peerId);
+				if (!peer) break;
+
+				const updated = { peerId: data.peerId, profile: data.profile };
+				peers.value = peers.peek().map((entry) => entry === peer ? updated : entry);
+				void readProfile(current, updated);
+				break;
+			}
 			case 'error':
 				error.value = event as Treaty.OnMessage<ErrorMessage>;
 				break;
@@ -76,15 +130,14 @@ const ChatModel = createModel(() => {
 			}
 		}
 
-		connected.value = false;
-		connectionsCount.value = 0;
+		clearPresence();
 		error.value = undefined;
 		messages.value = [];
 		meta.value = undefined;
 	};
 
 	const connect = (chat: Chat) => {
-		if (connection) disconnect();
+		if (meta.peek()) disconnect();
 
 		const socket = backend.api.chat.subscribe({ query: { id: chat.id } });
 		const current = { socket, chat, cipher: createMessageCipher(chat.seed) };
@@ -99,8 +152,8 @@ const ChatModel = createModel(() => {
 		});
 		socket.on('close', () => {
 			if (connection !== current) return;
-			connected.value = false;
-			connectionsCount.value = 0;
+			connection = undefined;
+			clearPresence();
 		});
 	};
 
@@ -121,6 +174,8 @@ const ChatModel = createModel(() => {
 		messages,
 		connected,
 		connectionsCount,
+		selfPeerId,
+		peers,
 		error,
 		connect,
 		send,

@@ -78,6 +78,15 @@ const ChatPage = (props: Props) => {
 					</svg>
 				</button>
 			</nav>
+			{currentChat?.id === props.id && chat.peers.value.length > 0 && (
+				<ul aria-label="Участники онлайн" class="flex flex-wrap gap-2 px-4 py-2">
+					{chat.peers.value.map((peer) => (
+						<li key={peer.peerId} class="min-w-0 max-w-full truncate rounded bg-base-200 px-2 py-1 text-sm">
+							{peer.name ?? peer.peerId.slice(0, 8)}
+						</li>
+					))}
+				</ul>
+			)}
 			{sharing && currentChat && (
 				<Suspense fallback={<p role="status" class="sr-only">Загружаем QR-код…</p>}>
 					<ShareChatModal seed={currentChat.seed} onClose={() => setShareChatId(undefined)} />

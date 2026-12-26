@@ -12,6 +12,7 @@ export interface ChallengeMessage {
 
 export interface AuthenticatedMessage {
   type: 'authenticated';
+  peerId: string;
 }
 
 export interface ErrorMessage {
@@ -26,9 +27,21 @@ export interface IncomingChatMessage {
   ts: number;
 }
 
+export interface Peer {
+  peerId: string;
+  profile?: string;
+}
+
+export type PresenceMessage =
+  | { type: 'peers_snapshot'; peers: Peer[] }
+  | { type: 'peer_joined'; peer: Peer }
+  | { type: 'peer_left'; peerId: string }
+  | { type: 'peer_profile'; peerId: string; profile: string };
+
 export type ServerMessage =
   | ChallengeMessage
   | AuthenticatedMessage
   | ErrorMessage
   | IncomingChatMessage
-  | ConnectionsMessage;
+  | ConnectionsMessage
+  | PresenceMessage;
