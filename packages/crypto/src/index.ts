@@ -136,3 +136,60 @@ export const createMessageCipher = (seed: string) => {
     decrypt: async (payload: string) => decryptWithKey(await getKey(), payload),
   };
 };
+
+type RtcContext = {
+  version: 1;
+  chatId: string;
+  from: string;
+  to: string;
+  callId: string;
+  messageId: string;
+};
+
+export const createRtcCipher = (seed: string, chatId: string) => {
+  let baseKey: Promise<CryptoKey> | undefined;
+  let encryptedMessages = 0;
+
+  const getKey = (context: Omit<RtcContext, 'chatId'>) => {
+    baseKey ??= deriveHkdfBase(seed);
+    return baseKey.then((key) => crypto.subtle.deriveKey(
+      {
+        name: KEY_DERIVE_ALGO,
+        hash: HASH_ALGO,
+        salt: encoder.encode(chatId),
+        info: encoder.encode(JSON.stringify(['b_chat/rtc-signaling/v1', context.from, context.to])),
+      },
+      key,
+      { name: ENCRYPTION_MODE, length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    ));
+  };
+
+  const aad = (context: Omit<RtcContext, 'chatId'>) => encoder.encode(JSON.stringify([
+    context.version, chatId, context.from, context.to, context.callId, context.messageId,
+  ]));
+
+  return {
+    encrypt: async (context: Omit<RtcContext, 'chatId'>, plaintext: string) => {
+      // A connection owns one sender ID. This cap also bounds usage of each directional key.
+      if (encryptedMessages >= 65_536) throw new Error('RTC encryption limit reached');
+      encryptedMessages += 1;
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await crypto.subtle.encrypt(
+        { name: ENCRYPTION_MODE, iv, additionalData: aad(context) },
+        await getKey(context),
+        encoder.encode(plaintext),
+      );
+      return { iv: bufToHex(iv.buffer), ciphertext: bufToHex(ciphertext) };
+    },
+    decrypt: async (context: Omit<RtcContext, 'chatId'> & { iv: string; ciphertext: string }) => {
+      const plaintext = await crypto.subtle.decrypt(
+        { name: ENCRYPTION_MODE, iv: hexToBuf(context.iv), additionalData: aad(context) },
+        await getKey(context),
+        hexToBuf(context.ciphertext),
+      );
+      return decoder.decode(plaintext);
+    },
+  };
+};

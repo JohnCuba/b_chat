@@ -1,7 +1,9 @@
 import { signal, createModel, useModel } from '@preact/signals';
-import type { ServerMessage, ErrorMessage, Peer } from '@b_chat/protocol';
+import type { ServerMessage, ErrorMessage, Peer, RtcPayload, RtcSignalError } from '@b_chat/protocol';
 import { createMessageCipher, deriveAuthKey, solveChallenge } from '@b_chat/crypto';
 import type { Treaty } from '@elysiajs/eden';
+import { createRtcSignaling } from '../../data/services/webrtc/signaling';
+import type { ReceivedRtcSignal } from '../../data/services/webrtc/signaling';
 import { backend } from '../../data/services/backend.service';
 import type { Chat } from '../../data/models/chat.model';
 
@@ -18,6 +20,7 @@ type Connection = {
 	socket: ReturnType<typeof backend.api.chat.subscribe>;
 	chat: Chat;
 	cipher: ReturnType<typeof createMessageCipher>;
+	rtc: ReturnType<typeof createRtcSignaling>;
 };
 
 const ChatModel = createModel(() => {
@@ -28,6 +31,9 @@ const ChatModel = createModel(() => {
 	const selfPeerId = signal<string>();
 	const peers = signal<OnlinePeer[]>([]);
 	const error = signal<Treaty.OnMessage<ErrorMessage>>();
+
+	const rtcError = signal<RtcSignalError>();
+	const rtcListeners = new Set<(signal: ReceivedRtcSignal) => void>();
 
 	let connection: Connection | undefined;
 
@@ -54,6 +60,7 @@ const ChatModel = createModel(() => {
 		connectionsCount.value = 0;
 		selfPeerId.value = undefined;
 		peers.value = [];
+		rtcError.value = undefined;
 	};
 
 	const handleMessage = async (current: Connection, event: Treaty.OnMessage<ServerMessage>) => {
@@ -101,6 +108,19 @@ const ChatModel = createModel(() => {
 				void readProfile(current, updated);
 				break;
 			}
+			case 'rtc_signal':
+				await current.rtc.receive(
+					data,
+					(from, to) => connection === current && to === selfPeerId.peek() &&
+						peers.peek().some((peer) => peer.peerId === from),
+					(signal) => {
+						for (const listener of rtcListeners) listener(signal);
+					},
+				);
+				break;
+			case 'rtc_signal_error':
+				rtcError.value = data;
+				break;
 			case 'error':
 				error.value = event as Treaty.OnMessage<ErrorMessage>;
 				break;
@@ -140,7 +160,11 @@ const ChatModel = createModel(() => {
 		if (meta.peek()) disconnect();
 
 		const socket = backend.api.chat.subscribe({ query: { id: chat.id } });
-		const current = { socket, chat, cipher: createMessageCipher(chat.seed) };
+		const current = {
+			socket, chat,
+			cipher: createMessageCipher(chat.seed),
+			rtc: createRtcSignaling(chat.seed, chat.id),
+		};
 		connection = current;
 		meta.value = chat;
 
@@ -169,6 +193,26 @@ const ChatModel = createModel(() => {
 		appendMessage({ name: chat.name, text, ts: Date.now(), own: true });
 	};
 
+	const sendRtcSignal = async (to: string, callId: string, payload: RtcPayload) => {
+		const current = connection;
+		const from = selfPeerId.peek();
+		const available = () => current && connection === current &&
+			current.socket.ws.readyState === WebSocket.OPEN &&
+			peers.peek().some((peer) => peer.peerId === to);
+
+		if (!current || !from || !available()) throw new Error('Участник недоступен');
+		const message = await current.rtc.seal(from, to, callId, payload);
+		if (!available()) throw new Error('Участник недоступен');
+
+		current.socket.send(message);
+		return message.messageId;
+	};
+
+	const subscribeRtcSignals = (listener: (signal: ReceivedRtcSignal) => void) => {
+		rtcListeners.add(listener);
+		return () => { rtcListeners.delete(listener); };
+	};
+
 	return {
 		meta,
 		messages,
@@ -177,6 +221,9 @@ const ChatModel = createModel(() => {
 		selfPeerId,
 		peers,
 		error,
+		rtcError,
+		sendRtcSignal,
+		subscribeRtcSignals,
 		connect,
 		send,
 		disconnect,

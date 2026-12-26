@@ -9,6 +9,9 @@ import type {
   IncomingChatMessage,
   ConnectionsMessage,
 } from '@b_chat/protocol';
+import {
+  RTC_CIPHERTEXT_PATTERN, RTC_ID_PATTERN, RTC_PEER_ID_PATTERN, RTC_SIGNAL_MAX_BYTES,
+} from '@b_chat/protocol';
 import { logger } from '../../lib/logger';
 import { MemoryChatRepository } from './repository';
 
@@ -16,6 +19,26 @@ const encode = (msg: ServerMessage) => JSON.stringify(msg);
 
 export const chatModule = () => {
   const chats = new MemoryChatRepository();
+  const challengeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const signalRates = new Map<string, { startedAt: number; count: number }>();
+
+  const clearChallenge = (chatId: string, peerId: string) => {
+    clearTimeout(challengeTimers.get(peerId));
+    challengeTimers.delete(peerId);
+    chats.deletePendingChallenge(chatId, peerId);
+  };
+
+  const allowSignal = (peerId: string) => {
+    const now = Date.now();
+    const rate = signalRates.get(peerId);
+    if (!rate || now - rate.startedAt >= 10_000) {
+      signalRates.set(peerId, { startedAt: now, count: 1 });
+      return true;
+    }
+    // Send at most one rate-limit notification per window.
+    rate.count = Math.min(rate.count + 1, 130);
+    return rate.count <= 128;
+  };
 
   const broadcast = (chatId: string, message: ServerMessage, except?: string) => {
     const connections = chats.getConnections(chatId);
@@ -46,6 +69,21 @@ export const chatModule = () => {
       })
     })
     .ws('/chat', {
+      beforeHandle({ request, status }) {
+        const origin = request.headers.get('origin');
+        if (origin === null) return;
+
+        try {
+          const site = new URL(origin);
+          const local = ['localhost', '127.0.0.1', '[::1]'].includes(site.hostname);
+          if (site.host === new URL(request.url).host &&
+              (site.protocol === 'https:' || (local && site.protocol === 'http:'))) return;
+        } catch {
+          return status(403);
+        }
+        return status(403);
+      },
+
       open(ws) {
         const chatId = ws.data.query.id;
         const chat = ws.data.chats.get(chatId);
@@ -58,6 +96,10 @@ export const chatModule = () => {
 
         const nonce = randomBytes(32).toString('hex');
         ws.data.chats.setPendingChallenge(chatId, ws.id, nonce);
+        challengeTimers.set(ws.id, setTimeout(() => {
+          clearChallenge(chatId, ws.id);
+          ws.close(1008, 'Challenge expired');
+        }, 10_000));
         ws.send(encode({ type: 'challenge', nonce } satisfies ChallengeMessage));
       },
 
@@ -88,7 +130,7 @@ export const chatModule = () => {
             return;
           }
 
-          ws.data.chats.deletePendingChallenge(chatId, ws.id);
+          clearChallenge(chatId, ws.id);
           ws.data.chats.addConnection(chatId, ws.id, ws);
           ws.send(encode({ type: 'authenticated', peerId: ws.id } satisfies AuthenticatedMessage));
           const peers = chats.getPeers(chatId);
@@ -99,6 +141,27 @@ export const chatModule = () => {
         }
 
         if (!chats.getConnection(chatId, ws.id)) return;
+
+        if (body.type === 'rtc_signal') {
+          const { to, callId, messageId, iv, ciphertext } = body;
+          if (!allowSignal(ws.id)) {
+            if (signalRates.get(ws.id)?.count === 129) {
+              ws.send(encode({ type: 'rtc_signal_error', messageId, reason: 'rate_limited' }));
+            }
+            return;
+          }
+
+          const recipient = to === ws.id ? undefined : chats.getConnection(chatId, to);
+          if (!recipient) {
+            ws.send(encode({ type: 'rtc_signal_error', messageId, reason: 'peer_unavailable' }));
+            return;
+          }
+
+          recipient.send(encode({
+            type: 'rtc_signal', version: 1, from: ws.id, to, callId, messageId, iv, ciphertext,
+          }));
+          return;
+        }
 
         if (body.type === 'peer_profile') {
           chats.setProfile(chatId, ws.id, body.profile);
@@ -121,7 +184,8 @@ export const chatModule = () => {
           broadcast(chatId, { type: 'peer_left', peerId: ws.id });
           broadcast(chatId, { type: 'connections', count: chats.getConnections(chatId)?.size ?? 0 });
         }
-        ws.data.chats.deletePendingChallenge(chatId, ws.id);
+        clearChallenge(chatId, ws.id);
+        signalRates.delete(ws.id);
 
         if (ws.data.chats.isEmpty(chatId)) {
           ws.data.chats.delete(chatId);
@@ -134,7 +198,16 @@ export const chatModule = () => {
       body: t.Union([
         t.Object({
           type: t.Literal('challenge_response'),
-          proof: t.String()
+          proof: t.String({ minLength: 64, maxLength: 64, pattern: '^[0-9a-f]{64}$' })
+        }),
+        t.Object({
+          type: t.Literal('rtc_signal'),
+          version: t.Literal(1),
+          to: t.String({ pattern: RTC_PEER_ID_PATTERN, maxLength: 128 }),
+          callId: t.String({ pattern: RTC_ID_PATTERN, minLength: 36, maxLength: 36 }),
+          messageId: t.String({ pattern: RTC_ID_PATTERN, minLength: 36, maxLength: 36 }),
+          iv: t.String({ pattern: '^[0-9a-f]{24}$', minLength: 24, maxLength: 24 }),
+          ciphertext: t.String({ pattern: RTC_CIPHERTEXT_PATTERN, minLength: 32, maxLength: RTC_SIGNAL_MAX_BYTES * 2 }),
         }),
         t.Object({
           type: t.Literal('peer_profile'),
